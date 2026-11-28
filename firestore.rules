@@ -27,6 +27,8 @@ service cloud.firestore {
       match /trabajos/{id} {
         allow read: if esDueno(uid) || esLector(uid);
         allow write: if esDueno(uid);
+        // La cuenta de ventas agenda una reserva aprobada (solo trabajos nuevos con número "reserva-…")
+        allow create: if esLector(uid) && id.matches("reserva-.*");
       }
 
       // Proformas: las hace el dueño o la cuenta de ventas; solo el dueño las cambia o borra
@@ -75,7 +77,8 @@ service cloud.firestore {
           || (esCliente(uid)
           && request.resource.data.clienteEmail == correo()
           && request.resource.data.estado == "pendiente");
-        allow update: if esDueno(uid)
+        // La cuenta de ventas también aprueba, manda precios o rechaza
+        allow update: if esDueno(uid) || esLector(uid)
           || (esCliente(uid) && resource.data.clienteEmail == correo()
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["comprobante", "comprobanteFecha"]))
           // El cliente acepta o rechaza el precio que le mandó el dueño

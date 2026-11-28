@@ -234,8 +234,12 @@ onAuthStateChanged(auth, async (u) => {
       pintar();
     }, (e) => console.error("Depósitos:", e));
     escucharPortal(u.uid);
+  } else {
+    // La cuenta de ventas también ve y aprueba reservas (con verificación antes de enviar)
+    escucharPortal(sesion.duenoUid);
   }
-  $('.pestanas [data-pestana="reservas"]').classList.toggle("oculto", sesion.soloLectura);
+  $('.pestanas [data-pestana="reservas"]').classList.remove("oculto");
+  $("#portal-accesos").classList.toggle("oculto", sesion.soloLectura);
   $("#entrar").classList.add("oculto");
   $("#app").classList.remove("oculto");
 
@@ -1428,7 +1432,7 @@ function escucharPortal(uid) {
     onSnapshot(collection(db, "users", uid, "ocupados"), (snap) => {
       estado.ocupados = Object.fromEntries(snap.docs.map((d) => [d.id, d.data().estado]));
     }, (e) => console.error("Ocupados:", e)),
-    onSnapshot(query(collection(db, "clientesPortal"), where("owner", "==", uid)), (snap) => {
+    estado.sesion?.soloLectura ? () => {} : onSnapshot(query(collection(db, "clientesPortal"), where("owner", "==", uid)), (snap) => {
       estado.clientesPortal = snap.docs.map((d) => ({ email: d.id, ...d.data() }));
       if (estado.pestana === "reservas") pintarReservas();
       programarPortal();
@@ -1572,6 +1576,7 @@ function pintarReservas() {
 }
 
 async function aprobarReserva(r) {
+  if (!verificar(`Vas a APROBAR la reserva de ${r.marca || r.clienteNombre} para el ${fechaCorta(r.fecha)} por ${dinero(r.precio, r.moneda)}. Queda agendada.`)) return;
   // Ese día ya tienes un trabajo: puede ser el mismo (ej. lo agendaste tú antes) y se unen sin repetirlo
   const mismoDia = estado.trabajos.filter((x) => x.fecha === r.fecha && x.estado !== "NO_REALIZADO");
   for (const x of mismoDia) {
@@ -1585,7 +1590,8 @@ async function aprobarReserva(r) {
   }
   const cuenta = estado.clientesPortal.find((c) => c.email === r.clienteEmail);
   const t = {
-    uuid: crypto.randomUUID(),
+    // Número que sale de la reserva: si la aprueban tú y ventas a la vez, no se repite
+    uuid: "reserva-" + r.id,
     cliente: cuenta?.nombre || r.marca || r.clienteNombre || r.clienteEmail,
     titulo: textoServicios(r.servicios) + (r.lugar ? " · " + r.lugar : ""),
     fecha: r.fecha,
@@ -1602,10 +1608,14 @@ async function aprobarReserva(r) {
     confirmado: true,
     reservaId: r.id,
   };
-  await guardar(t);
+  await guardarReserva(t);
   await updateDoc(doc(colReservas(), r.id), { estado: "aprobada", trabajoUuid: t.uuid, aprobada: Date.now() });
 }
 // El cliente pidió cotización: le mandas el precio y él lo acepta desde su portal
+/** Cuenta de ventas: confirma antes de enviar para no equivocarse por tocar algo. */
+function verificar(texto) {
+  return !estado.sesion?.soloLectura || confirm(`¿Está todo bien?\n\n${texto}\n\nRevisa antes de enviar. Carlos recibe el aviso.`);
+}
 async function mandarPrecio(r) {
   const p = prompt(`Precio para ${r.marca || r.clienteNombre} el ${fechaCorta(r.fecha)}\n\n${r.notas || ""}\n\nEscribe el precio:`, r.precio || "");
   if (p === null) return;
@@ -1613,6 +1623,7 @@ async function mandarPrecio(r) {
   if (!precio) { alert("Escribe un precio válido."); return; }
   const moneda = confirm("¿En dólares?\n\nAceptar = US$ dólares\nCancelar = C$ córdobas") ? "USD" : "NIO";
   const mensaje = prompt("¿Mensaje para el cliente? (opcional)", r.mensaje || "") ?? "";
+  if (!verificar(`Vas a MANDAR el precio ${dinero(precio, moneda)} a ${r.marca || r.clienteNombre} para el ${fechaCorta(r.fecha)}.`)) return;
   await updateDoc(doc(colReservas(), r.id), { estado: "cotizada", precio, moneda, mensaje: mensaje.trim(), cotizadaEn: Date.now() });
   const c = estado.clientesPortal.find((x) => x.email === r.clienteEmail);
   if (confirm("Precio enviado. ¿Quieres avisarle por WhatsApp?")) {
@@ -1629,7 +1640,7 @@ async function agendarReserva(r) {
     const uuid = "reserva-" + r.id;
     if (!estado.trabajos.some((x) => x.uuid === uuid)) {
       const cuenta = estado.clientesPortal.find((c) => c.email === r.clienteEmail);
-      await guardar({
+      await guardarReserva({
         uuid,
         cliente: cuenta?.nombre || r.marca || r.clienteNombre || r.clienteEmail,
         titulo: textoServicios(r.servicios) + (r.lugar ? " · " + r.lugar : ""),
@@ -1645,9 +1656,16 @@ async function agendarReserva(r) {
     agendando.delete(r.id);
   }
 }
+/** El dueño guarda como siempre; la cuenta de ventas sube el trabajo directo (las reglas solo le dejan "reserva-…"). */
+async function guardarReserva(t) {
+  if (!estado.sesion.soloLectura) return guardar(t);
+  const { uuid, ...datos } = t;
+  await setDoc(doc(coleccion(), uuid), { ...datos, actualizado: Date.now(), borrado: false });
+}
 async function rechazarReserva(r) {
   const motivo = prompt("¿Quieres dejarle un mensaje al cliente? (opcional)", "La fecha no está disponible.");
   if (motivo === null) return;
+  if (!verificar(`Vas a RECHAZAR la reserva de ${r.marca || r.clienteNombre} para el ${fechaCorta(r.fecha)}.`)) return;
   await updateDoc(doc(colReservas(), r.id), { estado: "rechazada", mensaje: motivo.trim() });
 }
 

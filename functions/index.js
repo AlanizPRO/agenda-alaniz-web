@@ -1,5 +1,5 @@
 // Avisos push al instante (sin esperar 15 minutos):
-// - Reservas del portal: al dueño, cuando un cliente pide fecha o cotización, o acepta/no acepta un precio.
+// - Reservas del portal: al dueño y a la cuenta de ventas, cuando un cliente pide fecha o cotización, o acepta/no acepta un precio.
 // - Trabajos: a los lectores (ej. ventas) cuando se agenda o cambia un trabajo.
 // Se mandan como "data" para que la app arme el aviso y no lo repita la revisión de cada 15 minutos.
 const { onDocumentWritten } = require("firebase-functions/v2/firestore");
@@ -22,7 +22,7 @@ exports.avisarCambioTrabajo = onDocumentWritten(
     if (!cambio) return;
 
     const { uid } = event.params;
-    await enviar(uid, "lector", {
+    await enviar(uid, ["lector"], {
       tipo: "trabajo",
       titulo: antes ? "✏️ Trabajo cambiado" : "📅 Nuevo trabajo agendado",
       texto: `${despues.cliente || ""} · ${despues.titulo || "Trabajo"} · ${despues.fecha || ""}`,
@@ -47,16 +47,16 @@ exports.avisarReserva = onDocumentWritten(
     const quien = r.clienteNombre || r.marca || r.clienteEmail || "";
     const lineas = [`${quien} · ${r.fecha || ""}${r.estado === "pendiente" && r.cotizar ? "" : " · " + precio}`];
     if (r.notas) lineas.push(r.notas);
-    await enviar(event.params.uid, "dueno", {
+    await enviar(event.params.uid, ["dueno", "lector"], {
       tipo: "reserva", titulo, texto: lineas.join("\n"), id: event.params.id, estado: r.estado,
     });
   }
 );
 
 /** Manda el aviso a los teléfonos registrados con ese rol y borra los que ya no sirven. */
-async function enviar(uid, rol, data) {
+async function enviar(uid, roles, data) {
   const db = getFirestore();
-  const snap = await db.collection("users").doc(uid).collection("tokens").where("rol", "==", rol).get();
+  const snap = await db.collection("users").doc(uid).collection("tokens").where("rol", "in", roles).get();
   const docs = snap.docs.filter((d) => d.get("token"));
   if (docs.length === 0) return;
   const resp = await getMessaging().sendEachForMulticast({
