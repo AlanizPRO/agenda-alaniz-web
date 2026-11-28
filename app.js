@@ -1616,7 +1616,7 @@ async function mandarPrecio(r) {
   await updateDoc(doc(colReservas(), r.id), { estado: "cotizada", precio, moneda, mensaje: mensaje.trim(), cotizadaEn: Date.now() });
   const c = estado.clientesPortal.find((x) => x.email === r.clienteEmail);
   if (confirm("Precio enviado. ¿Quieres avisarle por WhatsApp?")) {
-    window.open(`https://wa.me/?text=${encodeURIComponent(`Hola ${c?.nombre || r.clienteNombre || ""}, ya te mandé el precio para el ${fechaCorta(r.fecha)}: ${dinero(precio, moneda)}. Para reservar la fecha se pide un anticipo del 50% (${dinero(precio / 2, moneda)}). Acéptalo aquí y queda agendado: ${URL_PORTAL}`)}`, "_blank");
+    window.open(`https://wa.me/?text=${encodeURIComponent(`Hola ${c?.nombre || r.clienteNombre || ""}, ya te mandé el precio para el ${fechaCorta(r.fecha)}: ${dinero(precio, moneda)}. Acéptalo aquí y queda agendado: ${URL_PORTAL}`)}`, "_blank");
   }
 }
 // Precio aceptado: se crea el trabajo en tu agenda. El número del trabajo sale de la reserva,
