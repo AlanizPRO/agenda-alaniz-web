@@ -23,6 +23,8 @@ const WHATSAPP_DUENO = "50588039928";
 const URL_AGENDA = "https://carlosalanizfotografia.com/agenda-alaniz-web/";
 // Estados en los que el día queda apartado para este cliente
 const ACTIVAS = ["pendiente", "aprobada", "cotizada", "aceptada"];
+// Para apartar la fecha el cliente da la mitad por adelantado
+const ANTICIPO = 0.5;
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -299,7 +301,8 @@ function pintarReservas() {
       <small class="suave">${esc(r.marca)}${r.lugar ? " · " + esc(r.lugar) : ""}</small>
       ${r.notas ? `<small class="suave">${esc(r.notas)}</small>` : ""}
       ${(r.estado === "rechazada" || r.estado === "cotizada") && r.mensaje ? `<small>Mensaje de Dianas Films: ${esc(r.mensaje)}</small>` : ""}
-      ${r.estado === "cotizada" ? `<small>Dianas Films te cotizó <b>${dinero(r.precio, r.moneda)}</b>. Si lo aceptas, la fecha queda agendada.</small>` : ""}
+      ${r.estado === "cotizada" ? `<small>Dianas Films te cotizó <b>${dinero(r.precio, r.moneda)}</b>. Si lo aceptas, la fecha queda agendada.</small>
+        <small class="pc-anticipo">Para reservar la fecha se pide un <b>anticipo del 50%: ${dinero(r.precio * ANTICIPO, r.moneda)}</b>.</small>` : ""}
       ${aprobada ? (r.pagado
         ? '<small class="verde-t"><b>Pagado. ¡Gracias!</b></small>'
         : `<small>Fecha de pago: <b>${fechaLarga(fechaPago)}</b>${fechaPago < hoyISO() ? ' <span class="rojo">(vencida)</span>' : ""}</small>`) : ""}
@@ -340,12 +343,14 @@ function pintarReservas() {
 // ---------- Aceptar o no el precio que mandó Dianas Films ----------
 async function responderPrecio(r, acepta) {
   if (!acepta && !confirm("¿Seguro que no aceptas el precio? La fecha queda libre.")) return;
+  if (acepta && !confirm(`Aceptas ${dinero(r.precio, r.moneda)}.\n\nPara reservar la fecha debes dar un anticipo del 50%: ${dinero(r.precio * ANTICIPO, r.moneda)}. Puedes mandar la captura de la transferencia aquí mismo.`)) return;
   try {
     await updateDoc(doc(db, "users", estado.dueno, "reservas", r.id), { estado: acepta ? "aceptada" : "declinada", respondida: Date.now() });
     avisarDueno(
       acepta ? "¡Aceptado! Tu fecha queda agendada" : "Listo, le avisamos",
       "Avísale a Dianas Films por WhatsApp:",
       `Hola, soy ${estado.nombre || estado.email}. ${acepta ? "Acepto" : "No acepto"} el precio de ${dinero(r.precio, r.moneda)} para:\n\n${resumen(r)}` +
+        (acepta ? `\n\nAnticipo del 50% para reservar: ${dinero(r.precio * ANTICIPO, r.moneda)}` : "") +
         `\n\nAgenda: ${URL_AGENDA}`,
     );
   } catch (e) {
