@@ -1,6 +1,7 @@
-// Avisos push cuando cambia un trabajo de la agenda.
-// Al guardar un trabajo nuevo o cambiado, avisa a los teléfonos registrados
-// del dueño y de sus lectores (ej. ventas).
+// Avisos push al instante (sin esperar 15 minutos):
+// - Reservas del portal: al dueño, cuando un cliente pide fecha o cotización, o acepta/no acepta un precio.
+// - Trabajos: a los lectores (ej. ventas) cuando se agenda o cambia un trabajo.
+// Se mandan como "data" para que la app arme el aviso y no lo repita la revisión de cada 15 minutos.
 const { onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -20,26 +21,52 @@ exports.avisarCambioTrabajo = onDocumentWritten(
     const cambio = !antes || campos.some((c) => JSON.stringify(antes[c]) !== JSON.stringify(despues[c]));
     if (!cambio) return;
 
-    const db = getFirestore();
     const { uid } = event.params;
-    const tokensSnap = await db.collection("users").doc(uid).collection("tokens").get();
-    const docs = tokensSnap.docs.filter((d) => d.get("token"));
-    const tokens = docs.map((d) => d.get("token"));
-    if (tokens.length === 0) return;
-
-    const titulo = despues.titulo || "Trabajo";
-    const mensaje = antes ? "Se actualizó un trabajo" : "Nuevo trabajo agendado";
-    const resp = await getMessaging().sendEachForMulticast({
-      tokens,
-      notification: { title: mensaje, body: `${titulo} · ${despues.fecha || ""}` },
-      data: { trabajoId: event.params.id },
+    await enviar(uid, "lector", {
+      tipo: "trabajo",
+      titulo: antes ? "✏️ Trabajo cambiado" : "📅 Nuevo trabajo agendado",
+      texto: `${despues.cliente || ""} · ${despues.titulo || "Trabajo"} · ${despues.fecha || ""}`,
+      id: event.params.id,
     });
-
-    // Quita los tokens que ya no sirven (app desinstalada, etc.)
-    const malos = [];
-    resp.responses.forEach((r, i) => {
-      if (!r.success && r.error && r.error.code === "messaging/registration-token-not-registered") malos.push(docs[i].ref);
-    });
-    await Promise.all(malos.map((ref) => ref.delete()));
   }
 );
+
+const ESTADOS_AVISO = ["pendiente", "aceptada", "declinada"];
+exports.avisarReserva = onDocumentWritten(
+  "users/{uid}/reservas/{id}",
+  async (event) => {
+    const antes = event.data.before.exists ? event.data.before.data() : null;
+    const r = event.data.after.exists ? event.data.after.data() : null;
+    if (!r || !ESTADOS_AVISO.includes(r.estado)) return;
+    if (antes && antes.estado === r.estado) return; // solo cuando cambia de estado
+    const moneda = r.moneda === "NIO" ? "C$" : "US$";
+    const precio = `${moneda} ${Number(r.precio || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
+    const titulo = r.estado === "aceptada" ? "✅ Aceptaron tu precio"
+      : r.estado === "declinada" ? "❌ No aceptaron el precio"
+      : r.cotizar ? "💬 Te piden cotización" : "📅 Nueva reserva por aprobar";
+    const quien = r.clienteNombre || r.marca || r.clienteEmail || "";
+    const lineas = [`${quien} · ${r.fecha || ""}${r.estado === "pendiente" && r.cotizar ? "" : " · " + precio}`];
+    if (r.notas) lineas.push(r.notas);
+    await enviar(event.params.uid, "dueno", {
+      tipo: "reserva", titulo, texto: lineas.join("\n"), id: event.params.id, estado: r.estado,
+    });
+  }
+);
+
+/** Manda el aviso a los teléfonos registrados con ese rol y borra los que ya no sirven. */
+async function enviar(uid, rol, data) {
+  const db = getFirestore();
+  const snap = await db.collection("users").doc(uid).collection("tokens").where("rol", "==", rol).get();
+  const docs = snap.docs.filter((d) => d.get("token"));
+  if (docs.length === 0) return;
+  const resp = await getMessaging().sendEachForMulticast({
+    tokens: docs.map((d) => d.get("token")),
+    data,
+    android: { priority: "high" },
+  });
+  const malos = [];
+  resp.responses.forEach((x, i) => {
+    if (!x.success && x.error && x.error.code === "messaging/registration-token-not-registered") malos.push(docs[i].ref);
+  });
+  await Promise.all(malos.map((ref) => ref.delete()));
+}
