@@ -77,7 +77,12 @@ service cloud.firestore {
           && request.resource.data.estado == "pendiente");
         allow update: if esDueno(uid)
           || (esCliente(uid) && resource.data.clienteEmail == correo()
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["comprobante", "comprobanteFecha"]));
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["comprobante", "comprobanteFecha"]))
+          // El cliente acepta o rechaza el precio que le mandó el dueño
+          || (esCliente(uid) && resource.data.clienteEmail == correo()
+              && resource.data.estado == "cotizada"
+              && request.resource.data.estado in ["aceptada", "declinada"]
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["estado", "respondida"]));
         allow delete: if esDueno(uid)
           || (esCliente(uid) && resource.data.clienteEmail == correo() && resource.data.estado == "pendiente");
       }

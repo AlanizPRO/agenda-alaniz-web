@@ -37,7 +37,9 @@
     .pc-estado { font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 10px; align-self: flex-start; }
     .pc-estado.pendiente { background: var(--amarillo-claro); color: var(--amarillo-texto); }
     .pc-estado.aprobada { background: var(--verde-claro); color: #1F6E4A; }
-    .pc-estado.rechazada, .pc-estado.cancelada { background: #FDE2E1; color: #9B2C28; }
+    .pc-estado.cotizada { background: #E3F2FD; color: #0D47A1; }
+    .pc-estado.aceptada { background: var(--verde-claro); color: #1F6E4A; }
+    .pc-estado.rechazada, .pc-estado.cancelada, .pc-estado.declinada { background: #FDE2E1; color: #9B2C28; }
     .pc-acciones { display: flex; gap: 8px; flex-wrap: wrap; }
     .pc-acciones a { text-decoration: none; }
     .pc-total { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
@@ -130,17 +132,31 @@
         <label class="chip"><input type="checkbox" name="servicios" value="VIDEO">Video</label>
         <label class="chip"><input type="checkbox" name="servicios" value="EDICION">Edición</label>
       </fieldset>
-      <div class="fila">
+      <fieldset class="servicios">
+        <legend>Precio *</legend>
+        <label class="chip"><input type="radio" name="modo" value="cotizar" checked>Quiero que me cotices</label>
+        <label class="chip"><input type="radio" name="modo" value="precio">Ya tengo el precio</label>
+      </fieldset>
+      <div class="fila" id="res-precio">
         <label>Moneda<select name="moneda"><option value="USD">US$ Dólares</option><option value="NIO">C$ Córdobas</option></select></label>
-        <label>Precio a pagar *<input name="precio" type="number" inputmode="decimal" min="1" step="0.01" required></label>
+        <label>Precio a pagar *<input name="precio" type="number" inputmode="decimal" min="1" step="0.01"></label>
       </div>
-      <label>Detalles (opcional)<textarea name="notas" rows="3" placeholder="Qué necesitas, número de personas, etc."></textarea></label>
+      <label><span id="res-notas-titulo">Descripción del trabajo *</span><textarea name="notas" rows="4" placeholder="Qué necesitas: tipo de evento, cuántas horas, cuántas fotos o videos, número de personas, etc."></textarea></label>
       <p id="res-error" class="error"></p>
       <div class="fila">
         <button value="cancel" class="btn texto" formnovalidate>Cancelar</button>
         <button id="btn-enviar-reserva" class="btn primario">Enviar reserva</button>
       </div>
-      <p class="suave chico">Dianas Films revisa tu solicitud y la aprueba. Te aparecerá aquí en "Mis reservas".</p>
+      <p class="suave chico">Dianas Films revisa tu solicitud. Si pediste cotización, te llega el precio aquí en "Mis reservas" para que lo aceptes.</p>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-avisar">
+    <form method="dialog" style="display:flex;flex-direction:column;gap:12px">
+      <h3 id="avisar-titulo">¡Listo!</h3>
+      <p id="avisar-texto" class="suave"></p>
+      <a id="avisar-whatsapp" class="btn primario" target="_blank" rel="noopener" style="text-align:center;text-decoration:none">Avisar por WhatsApp</a>
+      <button value="cancel" class="btn texto">Cerrar</button>
     </form>
   </dialog>
 
@@ -158,6 +174,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="reservar.js?v=4"></script>
+  <script type="module" src="reservar.js?v=5"></script>
 </body>
 </html>

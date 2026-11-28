@@ -13,7 +13,16 @@ import { firebaseConfig } from "./config.js";
 const DIAS_PARA_PAGO = 15;
 const SERVICIOS = { FOTO: "Fotografía", VIDEO: "Video", EDICION: "Edición" };
 const MONEDA = { USD: "US$", NIO: "C$" };
-const ESTADOS = { pendiente: "Esperando aprobación", aprobada: "Aprobada", rechazada: "No aprobada", cancelada: "Cancelada" };
+const ESTADOS = {
+  pendiente: "Esperando aprobación", aprobada: "Aprobada", rechazada: "No aprobada", cancelada: "Cancelada",
+  cotizada: "Precio listo: revísalo", aceptada: "Aceptada, agendando…", declinada: "Precio no aceptado",
+};
+const estadoTexto = (r) => r.estado === "pendiente" && r.cotizar ? "Esperando tu cotización" : (ESTADOS[r.estado] || r.estado);
+// WhatsApp de Dianas Films: aquí le llega el aviso cuando un cliente pide fecha o acepta un precio
+const WHATSAPP_DUENO = "50588039928";
+const URL_AGENDA = "https://carlosalanizfotografia.com/agenda-alaniz-web/";
+// Estados en los que el día queda apartado para este cliente
+const ACTIVAS = ["pendiente", "aprobada", "cotizada", "aceptada"];
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -140,7 +149,7 @@ function pintarCalendario() {
   for (let i = 0; i < m.getDay(); i++) cal.insertAdjacentHTML("beforeend", '<button class="pc-dia vacio" tabindex="-1" aria-hidden="true"></button>');
   const dias = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
   const hoy = hoyISO();
-  const mias = new Map(estado.reservas.filter((r) => r.estado === "pendiente" || r.estado === "aprobada").map((r) => [r.fecha, r]));
+  const mias = new Map(estado.reservas.filter((r) => ACTIVAS.includes(r.estado)).map((r) => [r.fecha, r]));
   for (let d = 1; d <= dias; d++) {
     const f = iso(new Date(m.getFullYear(), m.getMonth(), d));
     const b = document.createElement("button");
@@ -160,7 +169,7 @@ function pintarCalendario() {
 
 function tocarDia(f, ocupado, mia) {
   if (f < hoyISO()) return;
-  if (mia) { aviso(`Ya tienes una reserva el ${fechaLarga(f)} (${ESTADOS[mia.estado].toLowerCase()}).`); return; }
+  if (mia) { aviso(`Ya tienes una reserva el ${fechaLarga(f)} (${estadoTexto(mia).toLowerCase()}).`); return; }
   if (ocupado === "confirmado") { aviso("Esa fecha ya está confirmada con otro cliente. Elige otra."); return; }
   if (ocupado === "tentativo" && !confirm("Esa fecha tiene una reserva tentativa. ¿Quieres pedirla de todas formas? Dianas Films te confirmará si se puede.")) return;
   abrirReserva(f);
@@ -175,7 +184,28 @@ function abrirReserva(f) {
   $("#res-fecha-texto").textContent = fechaLarga(f);
   const anterior = estado.reservas.find((r) => r.marca);
   if (anterior) formRes.marca.value = anterior.marca;
+  modoPrecio();
   $("#dlg-reservar").showModal();
+}
+// Con "Quiero que me cotices" no se pide precio, pero la descripción del trabajo es obligatoria
+function modoPrecio() {
+  const cotizar = formRes.modo.value === "cotizar";
+  $("#res-precio").classList.toggle("oculto", cotizar);
+  formRes.precio.required = !cotizar;
+  formRes.notas.required = cotizar;
+  $("#res-notas-titulo").textContent = cotizar ? "Descripción del trabajo *" : "Descripción del trabajo (opcional)";
+}
+formRes.querySelectorAll('[name="modo"]').forEach((r) => r.addEventListener("change", modoPrecio));
+
+/** Abre la ventana para que el cliente le avise a Dianas Films por WhatsApp. */
+function avisarDueno(titulo, texto, mensaje) {
+  $("#avisar-titulo").textContent = titulo;
+  $("#avisar-texto").textContent = texto;
+  $("#avisar-whatsapp").href = `https://wa.me/${WHATSAPP_DUENO}?text=${encodeURIComponent(mensaje)}`;
+  $("#dlg-avisar").showModal();
+}
+function resumen(r) {
+  return `${fechaLarga(r.fecha)}, ${horario(r)}\n${servicios(r)}${r.lugar ? " en " + r.lugar : ""}\nCliente o marca: ${r.marca}`;
 }
 formRes.addEventListener("submit", async (e) => {
   if (e.submitter?.value === "cancel") return;
@@ -188,7 +218,8 @@ formRes.addEventListener("submit", async (e) => {
   boton.disabled = true;
   try {
     const id = `${estado.fechaElegida}-${Date.now().toString(36)}`;
-    await setDoc(doc(db, "users", estado.dueno, "reservas", id), {
+    const cotizar = formRes.modo.value === "cotizar";
+    const r = {
       clienteEmail: estado.email,
       clienteNombre: estado.nombre,
       fecha: estado.fechaElegida,
@@ -198,13 +229,22 @@ formRes.addEventListener("submit", async (e) => {
       marca: formRes.marca.value.trim(),
       servicios,
       moneda: formRes.moneda.value,
-      precio: Number(formRes.precio.value),
+      precio: cotizar ? 0 : Number(formRes.precio.value),
+      cotizar,
       notas: formRes.notas.value.trim(),
       estado: "pendiente",
       creada: Date.now(),
-    });
+    };
+    await setDoc(doc(db, "users", estado.dueno, "reservas", id), r);
     $("#dlg-reservar").close();
-    aviso("¡Listo! Tu reserva quedó enviada. Dianas Films la va a revisar.");
+    avisarDueno(
+      "¡Listo! Tu solicitud quedó enviada",
+      cotizar ? "Dianas Films te va a mandar el precio aquí mismo. Avísale por WhatsApp para que lo vea rápido:"
+        : "Dianas Films la va a revisar. Avísale por WhatsApp para que la vea rápido:",
+      `Hola, soy ${estado.nombre || estado.email}. ${cotizar ? "Te pedí una cotización" : "Te pedí una reserva"} en la agenda:\n\n${resumen(r)}` +
+        (cotizar ? `\n\nDescripción: ${r.notas}` : `\nPrecio: ${dinero(r.precio, r.moneda)}`) +
+        `\n\nApruébala en Reservas: ${URL_AGENDA}`,
+    );
   } catch (err) {
     $("#res-error").textContent = "No se pudo enviar: " + err.message;
   } finally {
@@ -253,17 +293,30 @@ function pintarReservas() {
     const fechaPago = fechaDePago(r);
     const aprobada = r.estado === "aprobada";
     el.innerHTML = `
-      <span class="pc-estado ${r.estado}">${ESTADOS[r.estado] || r.estado}</span>
-      <div class="linea"><b>${fechaLarga(r.fecha)}</b><b>${dinero(r.precio, r.moneda)}</b></div>
+      <span class="pc-estado ${r.estado}">${esc(estadoTexto(r))}</span>
+      <div class="linea"><b>${fechaLarga(r.fecha)}</b><b>${r.cotizar && r.estado === "pendiente" ? "Por cotizar" : dinero(r.precio, r.moneda)}</b></div>
       <div class="linea"><span>${horario(r)} · ${esc(servicios(r))}</span></div>
       <small class="suave">${esc(r.marca)}${r.lugar ? " · " + esc(r.lugar) : ""}</small>
-      ${r.estado === "rechazada" && r.mensaje ? `<small>Mensaje: ${esc(r.mensaje)}</small>` : ""}
+      ${r.notas ? `<small class="suave">${esc(r.notas)}</small>` : ""}
+      ${(r.estado === "rechazada" || r.estado === "cotizada") && r.mensaje ? `<small>Mensaje de Dianas Films: ${esc(r.mensaje)}</small>` : ""}
+      ${r.estado === "cotizada" ? `<small>Dianas Films te cotizó <b>${dinero(r.precio, r.moneda)}</b>. Si lo aceptas, la fecha queda agendada.</small>` : ""}
       ${aprobada ? (r.pagado
         ? '<small class="verde-t"><b>Pagado. ¡Gracias!</b></small>'
         : `<small>Fecha de pago: <b>${fechaLarga(fechaPago)}</b>${fechaPago < hoyISO() ? ' <span class="rojo">(vencida)</span>' : ""}</small>`) : ""}
       ${r.comprobante ? '<small class="verde-t">Captura de transferencia enviada.</small>' : ""}
       <div class="pc-acciones"></div>`;
     const acciones = el.querySelector(".pc-acciones");
+    if (r.estado === "cotizada") {
+      const si = document.createElement("button");
+      si.className = "btn primario";
+      si.textContent = `Aceptar ${dinero(r.precio, r.moneda)}`;
+      si.onclick = () => responderPrecio(r, true);
+      const no = document.createElement("button");
+      no.className = "btn texto rojo";
+      no.textContent = "No, gracias";
+      no.onclick = () => responderPrecio(r, false);
+      acciones.append(si, no);
+    }
     if (aprobada) {
       const cal = document.createElement("a");
       cal.className = "btn borde";
@@ -282,6 +335,22 @@ function pintarReservas() {
     }
     return el;
   }));
+}
+
+// ---------- Aceptar o no el precio que mandó Dianas Films ----------
+async function responderPrecio(r, acepta) {
+  if (!acepta && !confirm("¿Seguro que no aceptas el precio? La fecha queda libre.")) return;
+  try {
+    await updateDoc(doc(db, "users", estado.dueno, "reservas", r.id), { estado: acepta ? "aceptada" : "declinada", respondida: Date.now() });
+    avisarDueno(
+      acepta ? "¡Aceptado! Tu fecha queda agendada" : "Listo, le avisamos",
+      "Avísale a Dianas Films por WhatsApp:",
+      `Hola, soy ${estado.nombre || estado.email}. ${acepta ? "Acepto" : "No acepto"} el precio de ${dinero(r.precio, r.moneda)} para:\n\n${resumen(r)}` +
+        `\n\nAgenda: ${URL_AGENDA}`,
+    );
+  } catch (e) {
+    aviso("No se pudo enviar: " + e.message);
+  }
 }
 
 // ---------- Captura de transferencia ----------

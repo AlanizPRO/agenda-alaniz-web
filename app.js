@@ -1419,7 +1419,7 @@ function escucharPortal(uid) {
   estado.dejarDeEscucharPortal = [
     onSnapshot(collection(db, "users", uid, "reservas"), (snap) => {
       estado.reservas = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      const pendientes = estado.reservas.filter((r) => r.estado === "pendiente").length;
+      const pendientes = estado.reservas.filter((r) => r.estado === "pendiente" || r.estado === "aceptada").length;
       $("#reservas-contador").textContent = pendientes;
       $("#reservas-contador").classList.toggle("oculto", !pendientes);
       if (estado.pestana === "reservas") pintarReservas();
@@ -1444,6 +1444,8 @@ function programarPortal() {
 }
 async function actualizarPortal() {
   if (!estado.sesion || estado.sesion.soloLectura) return;
+  // 0) El cliente aceptó el precio que le mandaste: se agenda solo
+  for (const r of estado.reservas.filter((x) => x.estado === "aceptada")) await agendarReserva(r);
   // 1) Días ocupados: solo fecha y color, sin detalles del trabajo
   const desde = sumarDiasISO(hoyISO(), -1);
   const deseado = {};
@@ -1531,21 +1533,27 @@ function pintarReservas() {
     const choque = r.estado === "pendiente" && ocupadoPorTrabajo(r);
     el.innerHTML = `
       <div class="linea"><b>${esc(r.marca || r.clienteNombre || r.clienteEmail)}</b><span class="nota">${fechaCorta(r.fecha)} · ${horarioReserva(r)}</span></div>
-      <div class="linea"><span>${esc(textoServicios(r.servicios))}${r.lugar ? " · " + esc(r.lugar) : ""}</span><b>${dinero(r.precio, r.moneda)}</b></div>
+      ${r.cotizar ? `<span class="nota" style="color:#0D47A1"><b>${r.estado === "cotizada" ? "Precio enviado: esperando que acepte" : r.estado === "declinada" ? "No aceptó el precio" : "Pide que le cotices"}</b></span>` : ""}
+      <div class="linea"><span>${esc(textoServicios(r.servicios))}${r.lugar ? " · " + esc(r.lugar) : ""}</span><b>${r.estado === "pendiente" && r.cotizar ? "Por cotizar" : dinero(r.precio, r.moneda)}</b></div>
       ${r.notas ? `<small class="suave">${esc(r.notas)}</small>` : ""}
       <small class="suave">Pidió: ${esc(r.clienteEmail)}</small>
       ${choque ? '<small class="rojo">Ojo: ya tienes un trabajo ese día.</small>' : ""}
       ${r.estado === "aprobada" ? `<small>${r.pagado ? '<span class="verde-t">Pagado</span>' : `Pago para el ${fechaCorta(r.fechaPago || sumarDiasISO(r.fecha, DIAS_PARA_COBRO))}`}</small>` : ""}
       ${r.comprobante ? `<div><small>Captura de transferencia:</small><br><img src="${r.comprobante}" alt="Captura de transferencia"></div>` : ""}
-      ${conAcciones ? '<div class="acciones"><button class="btn primario aprobar">Aprobar</button><button class="btn texto rojo rechazar">Rechazar</button></div>' : ""}`;
+      ${conAcciones ? `<div class="acciones">${r.estado === "pendiente" && r.cotizar ? '<button class="btn primario cotizar">Mandar precio</button>'
+        : r.estado === "cotizada" ? '<button class="btn borde cotizar">Cambiar precio</button>'
+        : r.estado === "declinada" ? '<button class="btn borde cotizar">Mandar otro precio</button><button class="btn texto quitar">Quitar</button>'
+        : '<button class="btn primario aprobar">Aprobar</button>'}${r.estado !== "declinada" ? '<button class="btn texto rojo rechazar">Rechazar</button>' : ""}</div>` : ""}`;
     if (conAcciones) {
-      el.querySelector(".aprobar").onclick = () => aprobarReserva(r);
-      el.querySelector(".rechazar").onclick = () => rechazarReserva(r);
+      el.querySelector(".aprobar")?.addEventListener("click", () => aprobarReserva(r));
+      el.querySelector(".rechazar")?.addEventListener("click", () => rechazarReserva(r));
+      el.querySelector(".cotizar")?.addEventListener("click", () => mandarPrecio(r));
+      el.querySelector(".quitar")?.addEventListener("click", () => updateDoc(doc(colReservas(), r.id), { estado: "rechazada" }));
     }
     el.querySelector("img")?.addEventListener("click", (e) => window.open(e.target.src, "_blank"));
     return el;
   };
-  const pend = estado.reservas.filter((r) => r.estado === "pendiente").sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const pend = estado.reservas.filter((r) => ["pendiente", "cotizada", "declinada"].includes(r.estado)).sort((a, b) => a.fecha.localeCompare(b.fecha));
   const apro = estado.reservas.filter((r) => r.estado === "aprobada" && r.fecha >= sumarDiasISO(hoyISO(), -60)).sort((a, b) => a.fecha.localeCompare(b.fecha));
   $("#reservas-pendientes").replaceChildren(...(pend.length ? pend.map((r) => tarjeta(r, true)) : [Object.assign(document.createElement("p"), { className: "vacio", textContent: "No hay reservas por aprobar." })]));
   $("#reservas-aprobadas").replaceChildren(...(apro.length ? apro.map((r) => tarjeta(r, false)) : [Object.assign(document.createElement("p"), { className: "vacio", textContent: "Sin reservas aprobadas recientes." })]));
@@ -1596,6 +1604,46 @@ async function aprobarReserva(r) {
   };
   await guardar(t);
   await updateDoc(doc(colReservas(), r.id), { estado: "aprobada", trabajoUuid: t.uuid, aprobada: Date.now() });
+}
+// El cliente pidió cotización: le mandas el precio y él lo acepta desde su portal
+async function mandarPrecio(r) {
+  const p = prompt(`Precio para ${r.marca || r.clienteNombre} el ${fechaCorta(r.fecha)}\n\n${r.notas || ""}\n\nEscribe el precio:`, r.precio || "");
+  if (p === null) return;
+  const precio = Number(String(p).replace(/[^\d.]/g, ""));
+  if (!precio) { alert("Escribe un precio válido."); return; }
+  const moneda = confirm("¿En dólares?\n\nAceptar = US$ dólares\nCancelar = C$ córdobas") ? "USD" : "NIO";
+  const mensaje = prompt("¿Mensaje para el cliente? (opcional)", r.mensaje || "") ?? "";
+  await updateDoc(doc(colReservas(), r.id), { estado: "cotizada", precio, moneda, mensaje: mensaje.trim(), cotizadaEn: Date.now() });
+  const c = estado.clientesPortal.find((x) => x.email === r.clienteEmail);
+  if (confirm("Precio enviado. ¿Quieres avisarle por WhatsApp?")) {
+    window.open(`https://wa.me/?text=${encodeURIComponent(`Hola ${c?.nombre || r.clienteNombre || ""}, ya te mandé el precio para el ${fechaCorta(r.fecha)}: ${dinero(precio, moneda)}. Acéptalo aquí y queda agendado: ${URL_PORTAL}`)}`, "_blank");
+  }
+}
+// Precio aceptado: se crea el trabajo en tu agenda. El número del trabajo sale de la reserva,
+// así la web y el celular hacen el mismo trabajo y no se repite
+const agendando = new Set();
+async function agendarReserva(r) {
+  if (agendando.has(r.id)) return;
+  agendando.add(r.id);
+  try {
+    const uuid = "reserva-" + r.id;
+    if (!estado.trabajos.some((x) => x.uuid === uuid)) {
+      const cuenta = estado.clientesPortal.find((c) => c.email === r.clienteEmail);
+      await guardar({
+        uuid,
+        cliente: cuenta?.nombre || r.marca || r.clienteNombre || r.clienteEmail,
+        titulo: textoServicios(r.servicios) + (r.lugar ? " · " + r.lugar : ""),
+        fecha: r.fecha, horaInicio: r.horaInicio ?? null, horaFin: r.horaFin ?? null,
+        tipos: (r.servicios || []).filter((s) => TIPOS[s]), modalidad: "EVENTO",
+        moneda: r.moneda || "USD", precio: Number(r.precio || 0), anticipo: 0,
+        notas: [r.lugar && "Lugar: " + r.lugar, r.notas, "Precio aceptado desde el portal por " + r.clienteEmail].filter(Boolean).join("\n"),
+        estado: "PENDIENTE", pagado: false, confirmado: true, reservaId: r.id,
+      });
+    }
+    await updateDoc(doc(colReservas(), r.id), { estado: "aprobada", trabajoUuid: uuid, aprobada: Date.now() });
+  } finally {
+    agendando.delete(r.id);
+  }
 }
 async function rechazarReserva(r) {
   const motivo = prompt("¿Quieres dejarle un mensaje al cliente? (opcional)", "La fecha no está disponible.");
