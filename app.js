@@ -1497,6 +1497,12 @@ async function actualizarPortal() {
     }
   }
 }
+/** Mensaje para mandarle al cliente su portal por WhatsApp (igual que en el celular). */
+function mensajePortal(c) {
+  return `Hola ${c.nombre || ""}, te comparto la agenda de reservas de Dianas Films: ${URL_PORTAL}\n\n` +
+    `Entra con tu correo ${c.email} y toca el enlace que te llega (revisa también spam). Ahí ves mis fechas libres, puedes reservar y ver tus pagos.\n\n` +
+    `Tip: en el navegador toca "Agregar a pantalla de inicio" y te queda como una app.`;
+}
 /** Acepta lista o texto separado por comas ("Omar, Holcim"). */
 function listaPalabras(v) {
   return (Array.isArray(v) ? v : String(v || "").split(",")).map((p) => String(p).trim()).filter(Boolean);
@@ -1544,7 +1550,7 @@ function pintarReservas() {
   $("#reservas-pendientes").replaceChildren(...(pend.length ? pend.map((r) => tarjeta(r, true)) : [Object.assign(document.createElement("p"), { className: "vacio", textContent: "No hay reservas por aprobar." })]));
   $("#reservas-aprobadas").replaceChildren(...(apro.length ? apro.map((r) => tarjeta(r, false)) : [Object.assign(document.createElement("p"), { className: "vacio", textContent: "Sin reservas aprobadas recientes." })]));
   $("#lista-portal").innerHTML = estado.clientesPortal.length
-    ? estado.clientesPortal.map((c) => `<div class="cobro"><div style="flex:1"><b>${esc(c.nombre || c.email)}</b><br><small class="suave">${esc(c.email)}</small>${listaPalabras(c.palabras).length ? `<br><small>Sus trabajos dicen: ${esc(listaPalabras(c.palabras).join(", "))}</small>` : ""}</div><button class="btn texto" data-palabras="${esc(c.email)}">Palabras</button><button class="btn texto rojo" data-quitar="${esc(c.email)}">Quitar acceso</button></div>`).join("")
+    ? estado.clientesPortal.map((c) => `<div class="cobro"><div style="flex:1"><b>${esc(c.nombre || c.email)}</b><br><small class="suave">${esc(c.email)}</small>${listaPalabras(c.palabras).length ? `<br><small>Sus trabajos dicen: ${esc(listaPalabras(c.palabras).join(", "))}</small>` : ""}</div><a class="btn texto" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(mensajePortal(c))}">WhatsApp</a><button class="btn texto" data-palabras="${esc(c.email)}">Palabras</button><button class="btn texto rojo" data-quitar="${esc(c.email)}">Quitar acceso</button></div>`).join("")
     : '<p class="vacio">Todavía no hay clientes con acceso.</p>';
   $("#lista-portal").querySelectorAll("[data-palabras]").forEach((b) => b.onclick = async () => {
     const c = estado.clientesPortal.find((x) => x.email === b.dataset.palabras);
