@@ -54,13 +54,19 @@ function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&am
 function fechaDePago(r) { return r.fechaPago || sumarDias(r.fecha, DIAS_PARA_PAGO); }
 function servicios(r) { return (r.servicios || []).map((s) => SERVICIOS[s] || s).join(" + "); }
 
+/** Último día de la reserva (los trabajos de varios días traen fechaFin). */
+const ultimoDia = (r) => (r.fechaFin && r.fechaFin > r.fecha ? r.fechaFin : r.fecha);
+/** "Viernes, 12 de diciembre de 2026" o "Viernes, 12 de diciembre de 2026 al domingo, 14 de diciembre de 2026". */
+const fechasDe = (r) => ultimoDia(r) === r.fecha ? fechaLarga(r.fecha) : `${fechaLarga(r.fecha)} al ${fechaLarga(ultimoDia(r)).toLowerCase()}`;
+
 /** Enlace para agregar la reserva a Google Calendar del cliente. */
 function enlaceGoogleCalendar(r) {
   const f = r.fecha.replaceAll("-", "");
+  const ff = ultimoDia(r).replaceAll("-", "");
   const hhmm = (min) => String(Math.floor(min / 60)).padStart(2, "0") + String(min % 60).padStart(2, "0") + "00";
   let fechas;
-  if (r.horaInicio == null) fechas = `${f}/${sumarDias(r.fecha, 1).replaceAll("-", "")}`;
-  else fechas = `${f}T${hhmm(r.horaInicio)}/${f}T${hhmm(r.horaFin ?? Math.min(r.horaInicio + 120, 23 * 60 + 59))}`;
+  if (r.horaInicio == null) fechas = `${f}/${sumarDias(ultimoDia(r), 1).replaceAll("-", "")}`;
+  else fechas = `${f}T${hhmm(r.horaInicio)}/${ff}T${hhmm(r.horaFin ?? Math.min(r.horaInicio + 120, 23 * 60 + 59))}`;
   const p = new URLSearchParams({
     action: "TEMPLATE",
     text: `Dianas Films: ${servicios(r)}`,
@@ -149,7 +155,11 @@ function pintarCalendario() {
   for (let i = 0; i < m.getDay(); i++) cal.insertAdjacentHTML("beforeend", '<button class="pc-dia vacio" tabindex="-1" aria-hidden="true"></button>');
   const dias = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
   const hoy = hoyISO();
-  const mias = new Map(estado.reservas.filter((r) => ACTIVAS.includes(r.estado)).map((r) => [r.fecha, r]));
+  // Una reserva de varios días marca cada uno de sus días
+  const mias = new Map();
+  for (const r of estado.reservas.filter((r) => ACTIVAS.includes(r.estado))) {
+    for (let s = r.fecha; s <= ultimoDia(r); s = sumarDias(s, 1)) mias.set(s, r);
+  }
   for (let d = 1; d <= dias; d++) {
     const f = iso(new Date(m.getFullYear(), m.getMonth(), d));
     const b = document.createElement("button");
@@ -274,7 +284,7 @@ function pintarPagos() {
     const v = r.fechaPago < hoy;
     return `<div class="pc-pago${v ? " vencido" : ""}">
       <span><b>${fechaLarga(r.fechaPago)}</b>${v ? " (vencido)" : ""}
-        <small>Trabajo del ${fechaLarga(r.fecha).toLowerCase()} · ${esc(r.marca)}${r.comprobante ? " · captura enviada" : ""}</small></span>
+        <small>Trabajo del ${fechasDe(r).toLowerCase()} · ${esc(r.marca)}${r.comprobante ? " · captura enviada" : ""}</small></span>
       <b>${dinero(porPagar(r), r.moneda)}</b></div>`;
   }).join("");
 }
@@ -294,7 +304,7 @@ function pintarReservas() {
     const aprobada = r.estado === "aprobada";
     el.innerHTML = `
       <span class="pc-estado ${r.estado}">${esc(estadoTexto(r))}</span>
-      <div class="linea"><b>${fechaLarga(r.fecha)}</b><b>${r.cotizar && r.estado === "pendiente" ? "Por cotizar" : dinero(r.precio, r.moneda)}</b></div>
+      <div class="linea"><b>${fechasDe(r)}</b><b>${r.cotizar && r.estado === "pendiente" ? "Por cotizar" : dinero(r.precio, r.moneda)}</b></div>
       <div class="linea"><span>${horario(r)} · ${esc(servicios(r))}</span></div>
       <small class="suave">${esc(r.marca)}${r.lugar ? " · " + esc(r.lugar) : ""}</small>
       ${r.notas ? `<small class="suave">${esc(r.notas)}</small>` : ""}

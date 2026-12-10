@@ -176,9 +176,11 @@
       <label>Descripción<input name="titulo" placeholder="Ej. Boda Ana y Luis"></label>
       <div class="fila">
         <label>Fecha<input name="fecha" type="date" required></label>
+        <label id="campo-hasta" class="oculto">Hasta<input name="fechaFin" type="date"></label>
         <label>Inicio<input name="horaInicio" type="time"></label>
         <label>Fin<input name="horaFin" type="time"></label>
       </div>
+      <label class="chip"><input type="checkbox" name="variosDias">Varios días</label>
       <fieldset><legend>Tipo de trabajo</legend>
         <label class="chip"><input type="checkbox" name="tipos" value="FOTO">Fotos</label>
         <label class="chip"><input type="checkbox" name="tipos" value="VIDEO">Video</label>
@@ -281,6 +283,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="app.js?v=47"></script>
+  <script type="module" src="app.js?v=48"></script>
 </body>
 </html>

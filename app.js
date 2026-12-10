@@ -6,7 +6,7 @@ import {
   getFirestore, collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, query, runTransaction, setDoc, updateDoc, where,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./config.js";
-import { enviarRecibo } from "./recibo.js";
+import { enviarRecibo } from "./recibo.js?v=2";
 import { dibujarProforma, enviarProforma } from "./proforma.js";
 
 const DIAS_PARA_COBRO = 15;
@@ -93,8 +93,16 @@ const claveCliente = (n) => n.trim().toLowerCase().replace(/\s+/g, " ");
 
 // ---------- Reglas de negocio (iguales a la app del celular) ----------
 
-/** Fecha de cobro: la que pusiste a mano, o 15 días después del trabajo. */
-const fechaCobro = (t) => t.fechaCobro || sumarDias(t.fecha, DIAS_PARA_COBRO);
+/** Último día del trabajo (el mismo día si no dura varios). */
+const ultimoDia = (t) => (t.fechaFin && t.fechaFin > t.fecha ? t.fechaFin : t.fecha);
+const variosDias = (t) => ultimoDia(t) !== t.fecha;
+/** El trabajo ocupa ese día (para los de varios días, cualquiera entre el primero y el último). */
+const ocupa = (t, s) => t.fecha <= s && s <= ultimoDia(t);
+const diasDe = (t) => { const r = []; for (let s = t.fecha; s <= ultimoDia(t); s = sumarDias(s, 1)) r.push(s); return r; };
+/** "Vie 12 de dic" o "Vie 12 de dic al Dom 14 de dic (3 días)". */
+const fechasTrabajo = (t) => variosDias(t) ? `${fechaCorta(t.fecha)} al ${fechaCorta(ultimoDia(t))} (${diasDe(t).length} días)` : fechaCorta(t.fecha);
+/** Fecha de cobro: la que pusiste a mano, o 15 días después del último día del trabajo. */
+const fechaCobro = (t) => t.fechaCobro || sumarDias(ultimoDia(t), DIAS_PARA_COBRO);
 const saldo = (t) => (t.pagado ? 0 : Math.max(0, t.precio - t.anticipo));
 const cobrado = (t) => (t.estado === "NO_REALIZADO" ? 0 : t.pagado ? t.precio : Math.min(t.anticipo, t.precio));
 const cobroAbierto = (t) => t.estado !== "NO_REALIZADO" && !t.pagado && t.precio > 0;
@@ -133,6 +141,7 @@ function normalizar(id, d) {
     cliente: d.cliente ?? "",
     titulo: d.titulo ?? "",
     fecha: d.fecha,
+    fechaFin: d.fechaFin ?? "",
     horaInicio: d.horaInicio ?? null,
     horaFin: d.horaFin ?? null,
     tipos: d.tipos ?? [],
@@ -321,7 +330,7 @@ function etiquetaEstado(t) {
 function tarjeta(t, conFecha = false) {
   const el = document.createElement("div");
   el.className = "trabajo";
-  const detalle = [conFecha ? fechaCorta(t.fecha) : null, minutosATexto(t.horaInicio) || null, t.titulo || MODALIDAD[t.modalidad]]
+  const detalle = [conFecha || variosDias(t) ? fechasTrabajo(t) : null, minutosATexto(t.horaInicio) || null, t.titulo || MODALIDAD[t.modalidad]]
     .filter(Boolean).join(" · ");
   const anticipo = t.anticipo > 0 && !t.pagado && t.estado !== "NO_REALIZADO" ? `<small>Anticipo ${dinero(t.anticipo, t.moneda)}</small>` : "";
   el.innerHTML = `
@@ -384,7 +393,7 @@ document.addEventListener("click", (e) => {
   for (const [t, monto] of filas) {
     const fila = document.createElement("div");
     fila.className = "detalle-fila";
-    fila.innerHTML = `<div><b>${esc(t.cliente)}</b><div class="nota">${fechaCorta(t.fecha)} · ${esc(t.titulo || MODALIDAD[t.modalidad])}</div></div>
+    fila.innerHTML = `<div><b>${esc(t.cliente)}</b><div class="nota">${fechasTrabajo(t)} · ${esc(t.titulo || MODALIDAD[t.modalidad])}</div></div>
       <b>${dinero(monto, moneda)}</b>`;
     fila.onclick = () => { $("#dlg-detalle").close(); abrirFormulario(t); };
     cont.appendChild(fila);
@@ -425,7 +434,7 @@ function pintarAgenda() {
   for (let i = 0; i < semanas * 7; i++) {
     const d = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate() + i);
     const s = iso(d);
-    const delDia = estado.trabajos.filter((t) => t.fecha === s);
+    const delDia = estado.trabajos.filter((t) => ocupa(t, s));
     const cobrosDia = estado.trabajos.filter((t) => cobroAbierto(t) && fechaCobro(t) === s);
     // El número toma el color del estado más importante del día
     const marca = cobrosDia.length ? (s < hoy ? "m-vencido" : "m-cobro")
@@ -465,7 +474,7 @@ function pintarAgenda() {
   $("#dia-titulo").textContent = fechaLarga(estado.seleccion);
   const lista = $("#lista-dia");
   lista.innerHTML = "";
-  const delDia = estado.trabajos.filter((t) => t.fecha === estado.seleccion);
+  const delDia = estado.trabajos.filter((t) => ocupa(t, estado.seleccion));
   const cobrosDia = estado.trabajos.filter((t) => cobroAbierto(t) && fechaCobro(t) === estado.seleccion);
   if (!delDia.length && !cobrosDia.length) {
     lista.innerHTML = `<p class="vacio">Sin trabajos este día.${estado.sesion.soloLectura ? "" : " Haz doble clic en un día del calendario para agendar."}</p>`;
@@ -474,7 +483,7 @@ function pintarAgenda() {
   cobrosDia.forEach((t) => {
     const el = document.createElement("div");
     el.className = "cobro-dia";
-    el.innerHTML = `<div><b>Cobrar a ${esc(t.cliente)}</b><br><small>Trabajo del ${fechaCorta(t.fecha)}</small></div><b>${dinero(saldo(t), t.moneda)}</b>`;
+    el.innerHTML = `<div><b>Cobrar a ${esc(t.cliente)}</b><br><small>Trabajo del ${fechasTrabajo(t)}</small></div><b>${dinero(saldo(t), t.moneda)}</b>`;
     el.onclick = () => abrirFormulario(t);
     lista.appendChild(el);
   });
@@ -509,7 +518,7 @@ $("#btn-unificado").onclick = () => {
   const pintar = () => {
     const c = $("#uni-cliente").value;
     $("#uni-lista").innerHTML = abiertos.filter((t) => t.cliente.trim() === c).map((t) =>
-      `<label class="fila"><input type="checkbox" value="${t.uuid}" checked> <span>${fechaCorta(t.fecha)} · ${esc(t.titulo || MODALIDAD[t.modalidad] || "")}</span> <b>${dinero(saldo(t), t.moneda)}</b></label>`).join("");
+      `<label class="fila"><input type="checkbox" value="${t.uuid}" checked> <span>${fechasTrabajo(t)} · ${esc(t.titulo || MODALIDAD[t.modalidad] || "")}</span> <b>${dinero(saldo(t), t.moneda)}</b></label>`).join("");
   };
   $("#uni-cliente").onchange = pintar;
   pintar();
@@ -546,7 +555,7 @@ function pintarCobros() {
     const cuando = dias < 0 ? `Venció hace ${-dias} día${dias < -1 ? "s" : ""}` : dias === 0 ? "Vence hoy" : dias === 1 ? "Vence mañana" : `Vence en ${dias} días · ${fechaCorta(fc)}`;
     const el = document.createElement("div");
     el.className = "cobro" + (dias < 0 ? " vencido" : "");
-    el.innerHTML = `<div class="info"><b>${esc(t.cliente)}</b><div class="nota">${esc(t.titulo || MODALIDAD[t.modalidad])} · ${fechaCorta(t.fecha)}</div>
+    el.innerHTML = `<div class="info"><b>${esc(t.cliente)}</b><div class="nota">${esc(t.titulo || MODALIDAD[t.modalidad])} · ${fechasTrabajo(t)}</div>
       <div class="cuando">${cuando}</div>${t.estado === "PENDIENTE" ? '<div class="nota">Falta confirmar si se realizó</div>' : ""}</div>
       <b>${dinero(saldo(t), t.moneda)}</b><button class="btn borde recibo" title="Enviar cobro al cliente">Cobro JPG</button>${estado.sesion.soloLectura ? "" : '<button class="btn pagado">Pagado</button>'}`;
     el.querySelector(".info").onclick = () => abrirFormulario(t);
@@ -651,6 +660,9 @@ function abrirFormulario(t, fecha) {
   form.cliente.value = v.cliente;
   form.titulo.value = v.titulo;
   form.fecha.value = v.fecha;
+  form.fechaFin.value = v.fechaFin && v.fechaFin > v.fecha ? v.fechaFin : "";
+  form.variosDias.checked = !!form.fechaFin.value;
+  $("#campo-hasta").classList.toggle("oculto", !form.fechaFin.value);
   form.horaInicio.value = minutosAHora(v.horaInicio);
   form.horaFin.value = minutosAHora(v.horaFin);
   form.querySelectorAll('[name="tipos"]').forEach((c) => { c.checked = v.tipos.includes(c.value); });
@@ -679,9 +691,16 @@ function actualizarSaldo() {
   $("#btn-recibo").textContent = form.pagado.checked ? "Recibo de pago JPG" : "Cobro JPG";
   if (!precio || !form.fecha.value) { $("#form-saldo").textContent = ""; return; }
   const s = form.pagado.checked ? 0 : Math.max(0, precio - anticipo);
-  $("#form-saldo").textContent = `Saldo por cobrar: ${dinero(s, form.moneda.value)} · Fecha de cobro: ${fechaLarga(form.fechaCobro.value || sumarDias(form.fecha.value, DIAS_PARA_COBRO))}`;
+  $("#form-saldo").textContent = `Saldo por cobrar: ${dinero(s, form.moneda.value)} · Fecha de cobro: ${fechaLarga(form.fechaCobro.value || sumarDias(form.fechaFin.value > form.fecha.value ? form.fechaFin.value : form.fecha.value, DIAS_PARA_COBRO))}`;
 }
 form.addEventListener("input", actualizarSaldo);
+// Trabajos de varios días (ej. una boda de viernes a domingo): sale en cada día de la agenda
+form.variosDias.addEventListener("change", () => {
+  $("#campo-hasta").classList.toggle("oculto", !form.variosDias.checked);
+  if (form.variosDias.checked && !(form.fechaFin.value > form.fecha.value) && form.fecha.value) form.fechaFin.value = sumarDias(form.fecha.value, 1);
+  if (!form.variosDias.checked) form.fechaFin.value = "";
+  actualizarSaldo();
+});
 
 function leerFormulario() {
   const precio = Number(form.precio.value || 0);
@@ -691,6 +710,7 @@ function leerFormulario() {
     cliente: form.cliente.value.trim(),
     titulo: form.titulo.value.trim(),
     fecha: form.fecha.value,
+    fechaFin: form.variosDias.checked && form.fechaFin.value > form.fecha.value ? form.fechaFin.value : "",
     horaInicio: horaAMinutos(form.horaInicio.value),
     horaFin: form.horaInicio.value ? horaAMinutos(form.horaFin.value) : null,
     tipos: [...form.querySelectorAll('[name="tipos"]:checked')].map((c) => c.value),
@@ -1174,7 +1194,7 @@ function selectorFecha(input) {
   pintarBoton();
 }
 
-document.querySelectorAll('dialog input[name="fecha"]').forEach(selectorFecha);
+document.querySelectorAll('dialog input[name="fecha"], dialog input[name="fechaFin"]').forEach(selectorFecha);
 
 // Cerrar las ventanas flotantes al tocar fuera de ellas
 document.querySelectorAll("dialog").forEach(d => {
@@ -1454,9 +1474,11 @@ async function actualizarPortal() {
   const desde = sumarDiasISO(hoyISO(), -1);
   const deseado = {};
   for (const t of estado.trabajos) {
-    if (t.estado === "NO_REALIZADO" || t.fecha < desde) continue;
-    if (t.confirmado) deseado[t.fecha] = "confirmado";
-    else deseado[t.fecha] ??= "tentativo";
+    if (t.estado === "NO_REALIZADO" || ultimoDia(t) < desde) continue;
+    for (const f of diasDe(t).filter((f) => f >= desde)) {
+      if (t.confirmado) deseado[f] = "confirmado";
+      else deseado[f] ??= "tentativo";
+    }
   }
   for (const [f, e] of Object.entries(deseado)) if (estado.ocupados[f] !== e) await setDoc(doc(colOcupados(), f), { estado: e });
   for (const f of Object.keys(estado.ocupados)) if (!deseado[f]) await deleteDoc(doc(colOcupados(), f));
@@ -1464,7 +1486,7 @@ async function actualizarPortal() {
   for (const r of estado.reservas.filter((x) => x.estado === "aprobada" && x.trabajoUuid)) {
     const t = estado.trabajos.find((x) => x.uuid === r.trabajoUuid);
     if (!t) { await updateDoc(doc(colReservas(), r.id), { estado: "cancelada" }); continue; }
-    const vista = { fecha: t.fecha, horaInicio: t.horaInicio, horaFin: t.horaFin, precio: t.precio, anticipo: t.anticipo || 0, moneda: t.moneda, pagado: t.pagado, fechaPago: fechaCobro(t) };
+    const vista = { fecha: t.fecha, fechaFin: variosDias(t) ? ultimoDia(t) : "", horaInicio: t.horaInicio, horaFin: t.horaFin, precio: t.precio, anticipo: t.anticipo || 0, moneda: t.moneda, pagado: t.pagado, fechaPago: fechaCobro(t) };
     if (Object.entries(vista).some(([k, v]) => (r[k] ?? null) !== (v ?? null))) await updateDoc(doc(colReservas(), r.id), vista);
   }
   // 3) Trabajos que ya están en tu agenda y dicen las palabras de un cliente (ej. "Omar", "Holcim"):
@@ -1489,13 +1511,13 @@ async function actualizarPortal() {
         await updateDoc(doc(colReservas(), suya.id), {
           estado: "aprobada", trabajoUuid: t.uuid, aprobada: Date.now(),
           precio: t.precio || 0, anticipo: t.anticipo || 0, moneda: t.moneda, pagado: !!t.pagado, fechaPago: fechaCobro(t),
-          horaInicio: t.horaInicio ?? null, horaFin: t.horaFin ?? null,
+          horaInicio: t.horaInicio ?? null, horaFin: t.horaFin ?? null, fechaFin: variosDias(t) ? ultimoDia(t) : "",
         });
         continue;
       }
       await setDoc(doc(colReservas(), "agenda-" + t.uuid), {
         clienteEmail: c.email, clienteNombre: c.nombre || "",
-        fecha: t.fecha, horaInicio: t.horaInicio ?? null, horaFin: t.horaFin ?? null,
+        fecha: t.fecha, fechaFin: variosDias(t) ? ultimoDia(t) : "", horaInicio: t.horaInicio ?? null, horaFin: t.horaFin ?? null,
         lugar: "", marca: t.cliente, servicios: t.tipos || [], notas: "",
         moneda: t.moneda, precio: t.precio || 0, anticipo: t.anticipo || 0, pagado: !!t.pagado, fechaPago: fechaCobro(t),
         estado: "aprobada", trabajoUuid: t.uuid, aprobada: Date.now(), creada: Date.now(), origen: "agenda",

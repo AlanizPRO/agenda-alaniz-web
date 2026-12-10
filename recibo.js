@@ -85,7 +85,9 @@ export async function dibujarRecibo(t, u, fechaPago = u.hoy()) {
     ["Número", numeroRecibo(t)],
     ["Fecha", fechaTexto(u.hoy())],
     ["Cliente", t.cliente],
-    ["Fecha del trabajo", fechaTexto(t.fecha)],
+    t.fechaFin && t.fechaFin > t.fecha
+      ? ["Fechas del trabajo", `${fechaTexto(t.fecha)} al ${fechaTexto(t.fechaFin)}`]
+      : ["Fecha del trabajo", fechaTexto(t.fecha)],
   ];
   if (tipo !== "PAGO") filas.push([tipo === "VENCIDO" ? "Venció el" : "Fecha de pago", fechaTexto(fechaMostrar)]);
   filas.push(["Estado", { PAGO: "Pagado", COBRO: "Pendiente", VENCIDO: "Vencido" }[tipo]]);
