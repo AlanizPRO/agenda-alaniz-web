@@ -52,6 +52,10 @@
     .pc-pago.vencido { color: #9B2C28; }
     .pc-pago > b, .pc-res .linea b:last-child { white-space: nowrap; }
     .pc-pago small { display: block; color: var(--gris); }
+    .pc-pago label { display: flex; gap: 10px; align-items: flex-start; flex: 1; cursor: pointer; }
+    .pc-pago input[type=checkbox] { width: 20px; height: 20px; margin-top: 2px; flex: none; }
+    .pc-pago .enviada { color: #1F7A4D; }
+    #captura-lista { margin: 0 0 10px; padding-left: 18px; font-size: 14px; }
     #correo-enlace { font: inherit; font-size: 16px; padding: 12px 14px; border: 1px solid var(--borde); border-radius: 12px; width: 100%; box-sizing: border-box; }
     .servicios { display: flex; gap: 8px; flex-wrap: wrap; }
     @media (max-width: 480px) { .pc-dia { font-size: 13px; border-radius: 8px; } .pc-main { padding: 12px; } }
@@ -108,7 +112,9 @@
       <section id="pagos" class="pc-tarjeta oculto">
         <h3 style="margin:0 0 8px">Mis pagos</h3>
         <div id="pagos-total" class="pc-total"></div>
+        <p class="suave chico" style="margin:8px 0 0">¿Vas a pagar varios trabajos juntos (aunque no hayan vencido)? Márcalos y manda una sola captura.</p>
         <div id="pagos-lista" class="pc-pagos"></div>
+        <button id="btn-pagar-varios" class="btn primario oculto" style="width:100%;margin-top:10px"></button>
       </section>
       <section class="pc-tarjeta">
         <h3 style="margin:0 0 8px">Mis reservas</h3>
@@ -164,6 +170,7 @@
     <form id="form-captura" method="dialog">
       <h3>Enviar captura de transferencia</h3>
       <p class="suave chico" id="captura-detalle"></p>
+      <ul id="captura-lista" class="oculto"></ul>
       <input id="captura-archivo" type="file" accept="image/*" required>
       <img id="captura-vista" class="oculto" alt="Vista previa" style="max-width:100%;border-radius:10px">
       <p id="captura-error" class="error"></p>
@@ -174,6 +181,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="reservar.js?v=8"></script>
+  <script type="module" src="reservar.js?v=9"></script>
 </body>
 </html>

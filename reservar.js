@@ -280,13 +280,36 @@ function pintarPagos() {
   const cajas = Object.entries(total).map(([m, n]) => `<div><small>Total por pagar</small><b>${dinero(n, m)}</b></div>`);
   for (const [m, n] of Object.entries(vencido)) cajas.push(`<div class="vencido"><small>Ya vencido</small><b>${dinero(n, m)}</b></div>`);
   $("#pagos-total").innerHTML = cajas.join("");
+  // Cada trabajo con su casilla: el cliente marca los que paga juntos y manda una sola captura
+  const marcados = estado.pagosMarcados ||= new Set();
+  for (const id of [...marcados]) if (!pendientes.some((r) => r.id === id)) marcados.delete(id);
   $("#pagos-lista").innerHTML = pendientes.map((r) => {
     const v = r.fechaPago < hoy;
     return `<div class="pc-pago${v ? " vencido" : ""}">
+      <label><input type="checkbox" data-id="${esc(r.id)}"${marcados.has(r.id) ? " checked" : ""}>
       <span><b>${fechaLarga(r.fechaPago)}</b>${v ? " (vencido)" : ""}
-        <small>Trabajo del ${fechasDe(r).toLowerCase()} · ${esc(r.marca)}${r.comprobante ? " · captura enviada" : ""}</small></span>
+        <small>Trabajo del ${fechasDe(r).toLowerCase()} · ${esc(r.marca)}</small>
+        ${r.comprobante ? '<small class="enviada">Captura enviada, Dianas Films la está revisando</small>' : ""}</span></label>
       <b>${dinero(porPagar(r), r.moneda)}</b></div>`;
   }).join("");
+  const pintarBoton = () => {
+    const elegidas = pendientes.filter((r) => marcados.has(r.id));
+    const b = $("#btn-pagar-varios");
+    b.classList.toggle("oculto", !elegidas.length);
+    b.textContent = `Pagar ${elegidas.length} trabajo${elegidas.length === 1 ? "" : "s"} · ${totalesTexto(elegidas)}`;
+    b.onclick = () => abrirCaptura(elegidas);
+  };
+  $("#pagos-lista").querySelectorAll("input[type=checkbox]").forEach((c) => c.onchange = () => {
+    if (c.checked) marcados.add(c.dataset.id); else marcados.delete(c.dataset.id);
+    pintarBoton();
+  });
+  pintarBoton();
+}
+/** "US$ 450.00" o "US$ 300.00 + C$ 4,000.00" si hay dos monedas. */
+function totalesTexto(lista) {
+  const t = {};
+  for (const r of lista) t[r.moneda] = (t[r.moneda] || 0) + porPagar(r);
+  return Object.entries(t).map(([m, n]) => dinero(n, m)).join(" + ");
 }
 
 // ---------- Mis reservas ----------
@@ -339,7 +362,7 @@ function pintarReservas() {
         const b = document.createElement("button");
         b.className = "btn primario";
         b.textContent = r.comprobante ? "Cambiar captura" : "Enviar captura de transferencia";
-        b.onclick = () => abrirCaptura(r);
+        b.onclick = () => abrirCaptura([r]);
         acciones.appendChild(b);
       }
     }
@@ -364,12 +387,20 @@ async function responderPrecio(r, acepta) {
 }
 
 // ---------- Captura de transferencia ----------
-function abrirCaptura(r) {
-  estado.paraCaptura = r;
+/** Una captura para uno o varios trabajos (el cliente paga varios de una vez). */
+function abrirCaptura(lista) {
+  estado.paraCaptura = lista;
   $("#form-captura").reset();
+  capturaLista = null;
   $("#captura-vista").classList.add("oculto");
   $("#captura-error").textContent = "";
-  $("#captura-detalle").textContent = `Reserva del ${fechaLarga(r.fecha)} · ${dinero(r.precio, r.moneda)}`;
+  const varios = lista.length > 1;
+  $("#captura-detalle").textContent = varios
+    ? `Esta captura es el pago de estos ${lista.length} trabajos. Total: ${totalesTexto(lista)}`
+    : `Trabajo del ${fechasDe(lista[0]).toLowerCase()} · ${dinero(porPagar(lista[0]) || lista[0].precio, lista[0].moneda)}`;
+  $("#captura-lista").innerHTML = varios
+    ? lista.map((r) => `<li>${esc(fechasDe(r))} · ${esc(r.marca)}: <b>${dinero(porPagar(r), r.moneda)}</b></li>`).join("") : "";
+  $("#captura-lista").classList.toggle("oculto", !varios);
   $("#dlg-captura").showModal();
 }
 let capturaLista = null;
@@ -392,9 +423,21 @@ $("#form-captura").addEventListener("submit", async (e) => {
   const boton = $("#btn-enviar-captura");
   boton.disabled = true;
   try {
-    await updateDoc(doc(db, "users", estado.dueno, "reservas", estado.paraCaptura.id), { comprobante: capturaLista, comprobanteFecha: Date.now() });
+    // La misma captura y la misma hora en todos: así Dianas Films ve que es un solo pago
+    const lista = estado.paraCaptura;
+    const cuando = Date.now();
+    for (const r of lista) {
+      await updateDoc(doc(db, "users", estado.dueno, "reservas", r.id), { comprobante: capturaLista, comprobanteFecha: cuando });
+    }
+    estado.pagosMarcados?.clear();
     $("#dlg-captura").close();
-    aviso("Captura enviada. ¡Gracias!");
+    avisarDueno(
+      "Captura enviada. ¡Gracias!",
+      "Avísale a Dianas Films por WhatsApp:",
+      `Hola, soy ${estado.nombre || estado.email}. Te mandé la captura del pago de ${lista.length === 1 ? "este trabajo" : `estos ${lista.length} trabajos`} (${totalesTexto(lista)}):\n\n` +
+        lista.map((r) => `• ${fechasDe(r)} · ${r.marca}: ${dinero(porPagar(r), r.moneda)}`).join("\n") +
+        `\n\nAgenda: ${URL_AGENDA}`,
+    );
   } catch (err) {
     $("#captura-error").textContent = "No se pudo enviar: " + err.message;
   } finally {

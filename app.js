@@ -1443,7 +1443,7 @@ function escucharPortal(uid) {
   estado.dejarDeEscucharPortal = [
     onSnapshot(collection(db, "users", uid, "reservas"), (snap) => {
       estado.reservas = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      const pendientes = estado.reservas.filter((r) => r.estado === "pendiente" || r.estado === "aceptada").length;
+      const pendientes = estado.reservas.filter((r) => r.estado === "pendiente" || r.estado === "aceptada").length + pagosPorConfirmar().length;
       $("#reservas-contador").textContent = pendientes;
       $("#reservas-contador").classList.toggle("oculto", !pendientes);
       if (estado.pestana === "reservas") pintarReservas();
@@ -1550,8 +1550,64 @@ function horarioReserva(r) {
   return minutosAHora(r.horaInicio) + (r.horaFin != null ? " a " + minutosAHora(r.horaFin) : "");
 }
 
+/**
+ * Pagos que mandó un cliente desde el portal: puede marcar varios trabajos y mandar una sola captura.
+ * Todos los de un mismo pago tienen la misma captura y la misma hora (comprobanteFecha).
+ */
+function pagosPorConfirmar() {
+  const grupos = new Map();
+  for (const r of estado.reservas) {
+    if (r.estado !== "aprobada" || r.pagado || !r.comprobante || r.pagoRevisado === r.comprobanteFecha) continue;
+    const clave = `${r.clienteEmail}|${r.comprobanteFecha || 0}`;
+    if (!grupos.has(clave)) grupos.set(clave, []);
+    grupos.get(clave).push(r);
+  }
+  return [...grupos.values()].sort((a, b) => (b[0].comprobanteFecha || 0) - (a[0].comprobanteFecha || 0));
+}
+const saldoReserva = (r) => Math.max(0, Number(r.precio || 0) - Number(r.anticipo || 0));
+function totalesReservas(lista) {
+  const t = {};
+  for (const r of lista) t[r.moneda] = (t[r.moneda] || 0) + saldoReserva(r);
+  return Object.entries(t).map(([m, n]) => dinero(n, m)).join(" + ");
+}
+function pintarPagosPorConfirmar() {
+  const grupos = pagosPorConfirmar();
+  $("#pagos-por-confirmar-caja").classList.toggle("oculto", !grupos.length);
+  $("#pagos-por-confirmar").replaceChildren(...grupos.map((lista) => {
+    const r0 = lista[0];
+    const quien = r0.clienteNombre || r0.clienteEmail;
+    const cuando = r0.comprobanteFecha ? new Date(r0.comprobanteFecha).toLocaleString("es-NI", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
+    const el = document.createElement("div");
+    el.className = "reserva";
+    el.innerHTML = `
+      <div><b>${esc(quien)}</b> te pagó ${lista.length} trabajo${lista.length === 1 ? "" : "s"}: <b>${totalesReservas(lista)}</b><br><small class="suave">${esc(cuando)}</small></div>
+      <ul style="margin:6px 0;padding-left:18px">${lista.map((r) => `<li>${fechaCorta(r.fecha)}${r.fechaFin && r.fechaFin > r.fecha ? " al " + fechaCorta(r.fechaFin) : ""} · ${esc(r.marca)}: <b>${dinero(saldoReserva(r), r.moneda)}</b></li>`).join("")}</ul>
+      <div><small>Captura de transferencia:</small><br><img src="${r0.comprobante}" alt="Captura de transferencia"></div>
+      <div class="fila">${estado.sesion.soloLectura ? '<small class="suave">Carlos confirma el pago.</small>' : '<button class="btn primario confirmar">Confirmar pago</button><button class="btn texto revisar">No cuadra</button>'}</div>`;
+    el.querySelector("img").addEventListener("click", (e) => window.open(e.target.src, "_blank"));
+    el.querySelector(".confirmar")?.addEventListener("click", () => confirmarPago(lista));
+    el.querySelector(".revisar")?.addEventListener("click", async () => {
+      if (!confirm("¿Quitar este pago de la lista sin marcar nada como pagado? (por ejemplo, si el monto no cuadra y lo vas a hablar con el cliente)")) return;
+      for (const r of lista) await updateDoc(doc(colReservas(), r.id), { pagoRevisado: r.comprobanteFecha || 0 });
+    });
+    return el;
+  }));
+}
+/** Marca como pagados en tu agenda todos los trabajos de ese pago; el cliente los ve "Pagado" en su portal. */
+async function confirmarPago(lista) {
+  const sinTrabajo = lista.filter((r) => !estado.trabajos.some((t) => t.uuid === r.trabajoUuid));
+  if (!confirm(`¿Confirmas que recibiste ${totalesReservas(lista)} por ${lista.length} trabajo${lista.length === 1 ? "" : "s"}? Quedan pagados en tu agenda.`)) return;
+  for (const r of lista) {
+    const t = estado.trabajos.find((x) => x.uuid === r.trabajoUuid);
+    if (t && !t.pagado) await guardar({ ...t, pagado: true });
+    await updateDoc(doc(colReservas(), r.id), { pagado: true, pagoRevisado: r.comprobanteFecha || 0 });
+  }
+  alertaCorta(sinTrabajo.length ? "Listo. Ojo: algún trabajo ya no estaba en tu agenda." : "Listo. Pagos registrados para ti y para el cliente.");
+}
+
 function pintarReservas() {
   $("#enlace-portal").textContent = URL_PORTAL;
+  pintarPagosPorConfirmar();
   const ocupadoPorTrabajo = (r) => estado.trabajos.some((t) => t.fecha === r.fecha && t.estado !== "NO_REALIZADO" && t.reservaId !== r.id);
   const tarjeta = (r, conAcciones) => {
     const el = document.createElement("div");
