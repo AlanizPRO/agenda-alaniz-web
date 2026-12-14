@@ -634,7 +634,13 @@ $("#form-juntar").addEventListener("submit", async (e) => {
   $("#btn-juntar-ok").disabled = true;
   try {
     const ahora = Date.now();
-    for (const t of cambiar) await updateDoc(doc(coleccion(), t.uuid), { cliente: nombre, actualizado: ahora });
+    for (const t of cambiar) {
+      // Lo que decía el nombre anterior (ej. "Pulse - Holcim") pasa a la descripción para no perderlo
+      const antes = t.cliente.trim();
+      const conservar = antes.toLowerCase() !== nombre.toLowerCase() && !(t.titulo || "").toLowerCase().includes(antes.toLowerCase());
+      const titulo = conservar ? [antes, (t.titulo || "").trim()].filter(Boolean).join(" · ") : t.titulo;
+      await updateDoc(doc(coleccion(), t.uuid), { cliente: nombre, titulo, actualizado: ahora });
+    }
     $("#dlg-juntar").close();
     alertaCorta(`Listo: ${cambiar.length} trabajos ahora son de "${nombre}".`);
   } catch (err) {
